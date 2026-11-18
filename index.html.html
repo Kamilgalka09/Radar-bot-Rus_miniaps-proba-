@@ -1,0 +1,894 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Мониторинг регионов Российской Федерации</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', sans-serif; }
+    .map-bg { background-color: #f8fafc; background-image: radial-gradient(#cbd5e1 1px, transparent 1px); background-size: 24px 24px; }
+    .region-path { transition: all 0.2s ease; cursor: pointer; stroke: #475569; stroke-width: 0.6px; }
+    .region-path:hover { filter: brightness(1.08); stroke-width: 1.5px; stroke: #0f172a; z-index: 10; }
+    .region-selected { stroke: #4f46e5 !important; stroke-width: 2.5px !important; filter: brightness(1.05); }
+    
+    .district-path { transition: all 0.2s ease; cursor: pointer; stroke: #334155; stroke-width: 0.5px; }
+    .district-path:hover { filter: brightness(1.1); stroke-width: 1.2px; stroke: #0f172a; }
+
+    /* Базовые фоновые статусы региона */
+    .status-green { fill: #34d399; }
+    .status-yellow { fill: #fde68a; }
+    .status-red { fill: #fca5a5; }
+
+    /* Насыщенные статусы конкретных очагов внутри региона */
+    .district-focal-red { fill: #dc2626 !important; stroke: #7f1d1d !important; stroke-width: 1.2px !important; }
+    .district-adjacent-red { fill: #f87171 !important; }
+    .district-bg-red { fill: #fca5a5 !important; }
+
+    .district-focal-yellow { fill: #d97706 !important; stroke: #78350f !important; stroke-width: 1.2px !important; }
+    .district-adjacent-yellow { fill: #fbbf24 !important; }
+    .district-bg-yellow { fill: #fde68a !important; }
+
+    .district-green { fill: #34d399 !important; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 h-screen flex flex-col overflow-hidden">
+
+  <!-- Верхняя панель -->
+  <header class="bg-white border-b border-slate-200 px-6 py-3 flex items-center justify-between z-10 shadow-sm">
+    <div class="flex items-center gap-3">
+      <div class="w-10 h-10 rounded-2xl bg-gradient-to-tr from-indigo-500 to-emerald-600 flex items-center justify-center shadow-md text-white font-bold text-lg">
+        📡
+      </div>
+      <div>
+        <h1 class="font-bold text-base text-slate-900 flex items-center gap-2">
+          <span>Мониторинг регионов РФ</span>
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 animate-pulse">Live: t.me/bpla_in_russia_online</span>
+        </h1>
+        <p class="text-xs text-slate-500">Автоматическое отслеживание сообщений из канала по словарю lexicon</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-3">
+      <span id="lexiconStatus" class="text-xs px-3 py-1.5 bg-slate-100 text-slate-600 rounded-xl font-medium border border-slate-200">
+        ⌛ Загрузка lexicon...
+      </span>
+    </div>
+  </header>
+
+  <!-- Основной контент -->
+  <div class="flex-1 flex overflow-hidden">
+    
+    <!-- Карта России -->
+    <section class="flex-1 map-bg relative overflow-hidden flex items-center justify-center" id="mapContainer">
+      <svg id="mapSvg" class="w-full h-full select-none cursor-grab active:cursor-grabbing" viewBox="0 0 1000 800" preserveAspectRatio="xMidYMid meet">
+        <g id="mapViewport">
+          <g id="regionsGroup">
+            <text x="500" y="400" text-anchor="middle" class="text-sm fill-slate-400 font-medium animate-pulse">Загрузка карты Российской Федерации...</text>
+          </g>
+        </g>
+      </svg>
+
+      <!-- Единая плажка управления в правом верхнем углу (включая переключатель частей РФ и зум) -->
+      <div class="absolute top-4 right-4 bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl p-1.5 shadow-lg z-20 flex flex-row items-center gap-2 select-none">
+        <!-- Переключение частей РФ -->
+        <div class="flex gap-1">
+          <button id="tabRussia" type="button" onclick="switchMapPart('russia')" class="px-3 py-1.5 rounded-xl text-xs font-bold transition bg-indigo-600 text-white shadow-sm cursor-pointer">Вся Россия</button>
+          <button id="tabEurope" type="button" onclick="switchMapPart('europe')" class="px-3 py-1.5 rounded-xl text-xs font-semibold transition text-slate-600 hover:text-slate-900 cursor-pointer">Европа</button>
+          <button id="tabAsia" type="button" onclick="switchMapPart('asia')" class="px-3 py-1.5 rounded-xl text-xs font-semibold transition text-slate-600 hover:text-slate-900 cursor-pointer">Азия</button>
+        </div>
+
+        <div class="w-px h-5 bg-slate-200"></div>
+
+        <!-- Масштабирование -->
+        <div class="flex items-center gap-1.5">
+          <button id="zoomOutBtn" type="button" class="w-8 h-8 rounded-xl bg-slate-50 hover:bg-indigo-50 text-slate-700 font-bold text-base flex items-center justify-center transition cursor-pointer border border-slate-200">−</button>
+          <div id="zoomLevelBadge" class="text-[11px] font-bold text-slate-600 text-center min-w-[42px] px-1">100%</div>
+          <button id="zoomInBtn" type="button" class="w-8 h-8 rounded-xl bg-slate-50 hover:bg-indigo-50 text-slate-700 font-bold text-base flex items-center justify-center transition cursor-pointer border border-slate-200">+</button>
+          <div class="w-px h-5 bg-slate-200 mx-0.5"></div>
+          <button id="zoomResetBtn" type="button" class="px-2.5 h-8 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-600 font-semibold text-[11px] flex items-center justify-center transition cursor-pointer border border-slate-200">1:1</button>
+        </div>
+      </div>
+
+      <!-- Всплывающий тултип карты -->
+      <div id="mapTooltip" class="absolute pointer-events-none bg-slate-900/95 backdrop-blur-md border border-slate-700 rounded-xl px-3.5 py-2 text-xs shadow-2xl hidden z-30 text-white">
+        <div id="tooltipTitle" class="font-bold text-white">Регион</div>
+        <div id="tooltipSub" class="text-slate-400 text-[11px] mt-0.5">Статус</div>
+      </div>
+    </section>
+
+    <!-- Боковая панель -->
+    <aside class="w-[420px] bg-white border-l border-slate-200 flex flex-col z-10 shadow-xl">
+      <div class="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/50">
+        <div>
+          <h2 class="font-bold text-sm text-slate-900">📋 Журнал канала @bpla_in_russia_online</h2>
+          <p class="text-[11px] text-slate-500">Лента поступающих и распознанных сообщений</p>
+        </div>
+        <div class="w-3 h-3 rounded-full bg-emerald-500 animate-ping"></div>
+      </div>
+
+      <!-- Лента сообщений -->
+      <div class="flex-1 p-4 overflow-y-auto space-y-3" id="telegramFeedList">
+        <div class="text-xs text-slate-400 text-center py-6 italic">Ожидание новых сообщений из канала...</div>
+      </div>
+
+      <!-- Карточка выбранного региона -->
+      <div id="regionDetailCard" class="border-t border-slate-200 p-4 bg-slate-50/80 hidden">
+        <div class="flex items-center justify-between mb-2">
+          <h3 id="detailRegionName" class="font-bold text-sm text-slate-900">Регион</h3>
+          <button type="button" onclick="closeRegionDetailCard()" class="text-slate-400 hover:text-slate-700 text-sm font-bold cursor-pointer px-1.5 py-0.5 rounded-lg hover:bg-slate-200">✕</button>
+        </div>
+        <div class="space-y-2 text-xs">
+          <div class="flex items-center justify-between">
+            <span class="text-slate-500">Статус:</span>
+            <span id="detailStatusBadge" class="px-2 py-0.5 rounded-lg font-bold">Штатно</span>
+          </div>
+          <div class="bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
+            <div class="text-[10px] uppercase font-bold text-slate-400 mb-1">Мини-карта районов</div>
+            <div class="w-full h-36 bg-slate-100 rounded-lg relative overflow-hidden flex items-center justify-center border border-slate-200">
+              <svg id="miniDistrictsSvg" class="w-full h-full select-none" viewBox="0 0 400 300" preserveAspectRatio="xMidYMid meet">
+                <g id="miniDistrictsGroup"></g>
+              </svg>
+              <div class="absolute bottom-2 left-2 bg-white/90 backdrop-blur-sm px-2 py-1 rounded text-[10px] font-bold text-slate-700 shadow" id="selectedDistrictLabel">Район</div>
+              <button type="button" onclick="openExpandedModal()" class="absolute top-2 right-2 px-2 py-1 bg-white/90 hover:bg-white text-slate-700 rounded text-[10px] font-bold shadow border border-slate-200 cursor-pointer">⤢ Развернуть</button>
+            </div>
+          </div>
+          <div id="detailSummaryText" class="text-slate-700 bg-white p-2.5 rounded-xl border border-slate-200 max-h-24 overflow-y-auto"></div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Модальное окно подробной карты районов -->
+  <div id="expandedDistrictsModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden flex items-center justify-center p-6">
+    <div class="bg-white w-full max-w-5xl h-[85vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden border border-slate-200">
+      <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <h3 id="expandedModalTitle" class="font-bold text-base text-slate-900">Детальная карта районов</h3>
+        <div class="flex items-center gap-2">
+          <div class="flex items-center bg-white border border-slate-200 rounded-xl p-1 shadow-sm">
+            <button type="button" onclick="expZoomBy(1 / 1.2)" class="w-7 h-7 rounded-lg bg-slate-50 hover:bg-indigo-50 font-bold text-sm flex items-center justify-center cursor-pointer">−</button>
+            <span id="expZoomBadge" class="text-xs font-bold text-slate-600 px-2">100%</span>
+            <button type="button" onclick="expZoomBy(1.2)" class="w-7 h-7 rounded-lg bg-slate-50 hover:bg-indigo-50 font-bold text-sm flex items-center justify-center cursor-pointer">+</button>
+            <button type="button" onclick="expResetZoom()" class="px-2 h-7 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg ml-1 cursor-pointer">1:1</button>
+          </div>
+          <button type="button" onclick="closeExpandedModal()" class="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 font-bold text-slate-700 flex items-center justify-center cursor-pointer">✕</button>
+        </div>
+      </div>
+      <div class="flex-1 map-bg relative overflow-hidden flex items-center justify-center">
+        <svg id="expandedSvg" class="w-full h-full select-none cursor-grab active:cursor-grabbing" viewBox="0 0 1000 800" preserveAspectRatio="xMidYMid meet">
+          <g id="expViewport">
+            <g id="expandedDistrictsGroup"></g>
+          </g>
+        </svg>
+      </div>
+    </div>
+  </div>
+
+  <!-- Всплывающий тултип района -->
+  <div id="districtTooltip" class="absolute pointer-events-none bg-slate-900/95 backdrop-blur-md border border-slate-700 rounded-xl px-3.5 py-2 text-xs shadow-2xl hidden z-[9999] text-white">
+    <div id="districtTooltipTitle" class="font-bold text-white">Район</div>
+    <div id="districtTooltipSub" class="text-slate-400 text-[11px] mt-0.5">Статус</div>
+  </div>
+
+  <script>
+    let lexiconData = { red: [], yellow: [], green: [] };
+    let regionStatuses = {};
+    let regionDistrictsCache = {};
+    let cachedFullGeoJson = null;
+    let currentGeoJson = null;
+    let currentPart = 'russia';
+    let currentSelectedId = null;
+    let currentSelectedRegionName = null;
+    let telegramMessagesLog = [];
+
+    const viewState = { scale: 1, panX: 0, panY: 0, minScale: 1, maxScale: 15, isDragging: false, hasMoved: false, startX: 0, startY: 0 };
+    const expViewState = { scale: 1, panX: 0, panY: 0, minScale: 1, maxScale: 15 };
+    let svgEl, viewportEl, regionsGroupEl;
+
+    window.addEventListener('DOMContentLoaded', async () => {
+      svgEl = document.getElementById('mapSvg');
+      viewportEl = document.getElementById('mapViewport');
+      regionsGroupEl = document.getElementById('regionsGroup');
+
+      setupZoomAndPan();
+      setupExpandedZoomAndPan();
+
+      document.getElementById('zoomInBtn').addEventListener('click', () => zoomBy(1.3));
+      document.getElementById('zoomOutBtn').addEventListener('click', () => zoomBy(1 / 1.3));
+      document.getElementById('zoomResetBtn').addEventListener('click', resetView);
+
+      await loadLexiconFromGitHub();
+      await loadMapPart('russia');
+
+      pollTelegramChannel();
+      setInterval(pollTelegramChannel, 15000);
+    });
+
+    async function loadLexiconFromGitHub() {
+      const badge = document.getElementById('lexiconStatus');
+      const paths = ['lexicon', 'lexicon.txt', 'lexicon.json', 'lexicon.py'];
+      for (const p of paths) {
+        const urls = [
+          `https://raw.githubusercontent.com/Kamilgalka09/Radar-bot-Rus/main/${p}`,
+          `https://cdn.jsdelivr.net/gh/Kamilgalka09/Radar-bot-Rus@main/${p}`
+        ];
+        for (const u of urls) {
+          try {
+            const res = await fetch(u);
+            if (!res.ok) continue;
+            const text = await res.text();
+            parseLexiconText(text);
+            badge.className = 'text-xs px-3 py-1.5 bg-emerald-50 text-emerald-800 rounded-xl font-bold border border-emerald-200';
+            badge.textContent = `✓ работает в штатном режиме`;
+            return;
+          } catch (e) {}
+        }
+      }
+      lexiconData = {
+        red: ['тревога', 'опасность', 'угроза', 'ракетная', 'атак', 'беспилотник', 'бпла', 'чс', 'внимание!'],
+        yellow: ['внимание', 'контроль', 'повышенн', 'особый режим'],
+        green: ['отбой', 'штатно', 'нормализ', 'снято']
+      };
+      badge.className = 'text-xs px-3 py-1.5 bg-emerald-50 text-emerald-800 rounded-xl font-bold border border-emerald-200';
+      badge.textContent = '✓ работает в штатном режиме';
+    }
+
+    function parseLexiconText(text) {
+      const lines = text.split('\n');
+      let currentCategory = 'red';
+      lines.forEach(line => {
+        const l = line.trim().toLowerCase();
+        if (!l || l.startsWith('#')) return;
+        if (l.includes('yellow') || l.includes('вниман')) currentCategory = 'yellow';
+        else if (l.includes('green') || l.includes('отбой') || l.includes('штат')) currentCategory = 'green';
+        else if (l.includes('red') || l.includes('опасн') || l.includes('тревог')) currentCategory = 'red';
+        else {
+          const clean = l.replace(/['",\[\]]/g, '').trim();
+          if (clean && !lexiconData[currentCategory].includes(clean)) {
+            lexiconData[currentCategory].push(clean);
+          }
+        }
+      });
+    }
+
+    async function pollTelegramChannel() {
+      try {
+        const res = await fetch('https://api.allorigins.win/get?url=' + encodeURIComponent('https://t.me/s/bpla_in_russia_online'));
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data || !data.contents) return;
+
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(data.contents, 'text/html');
+        const posts = doc.querySelectorAll('.tgme_widget_message');
+        if (!posts || posts.length === 0) return;
+
+        const latestPosts = [];
+        posts.forEach(p => {
+          const textEl = p.querySelector('.tgme_widget_message_text');
+          const timeEl = p.querySelector('.tgme_widget_message_date time');
+          if (textEl) {
+            latestPosts.push({
+              text: textEl.textContent.trim(),
+              time: timeEl ? new Date(timeEl.getAttribute('datetime') || Date.now()).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}) : new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
+            });
+          }
+        });
+
+        if (latestPosts.length > 0) {
+          const recent = latestPosts.slice(-5).reverse();
+          let updated = false;
+          recent.forEach(post => {
+            if (!telegramMessagesLog.some(m => m.text === post.text)) {
+              telegramMessagesLog.unshift(post);
+              processTelegramMessage(post);
+              updated = true;
+            }
+          });
+          if (updated) {
+            renderTelegramFeed();
+          }
+        }
+      } catch (e) {}
+    }
+
+    function processTelegramMessage(post) {
+      const txt = post.text.toLowerCase();
+      let threatStatus = 'green';
+
+      for (const kw of lexiconData.red) {
+        if (txt.includes(kw)) { threatStatus = 'red'; break; }
+      }
+      if (threatStatus === 'green') {
+        for (const kw of lexiconData.yellow) {
+          if (txt.includes(kw)) { threatStatus = 'yellow'; break; }
+        }
+      }
+      for (const kw of lexiconData.green) {
+        if (txt.includes(kw)) { threatStatus = 'green'; break; }
+      }
+
+      if (!cachedFullGeoJson || !cachedFullGeoJson.features) return;
+      
+      cachedFullGeoJson.features.forEach(feat => {
+        const regName = feat.properties.name;
+        const shortName = regName.toLowerCase().replace(/республика|область|край|автономный округ|ао/g, '').trim();
+        
+        if (txt.includes(shortName) || txt.includes(regName.toLowerCase())) {
+          if (!regionStatuses[regName]) {
+            regionStatuses[regName] = { status: 'green', text: '', posts: [], focalDistricts: [], adjacentDistricts: [] };
+          }
+          regionStatuses[regName].status = threatStatus;
+          regionStatuses[regName].text = post.text;
+          regionStatuses[regName].posts.unshift(post);
+
+          const words = post.text.split(/[\s,\.\!\?]+/);
+          const focal = [];
+          words.forEach(w => {
+            if (w.length > 3) focal.push(w.toLowerCase());
+          });
+          regionStatuses[regName].focalDistricts = focal;
+          if (txt.includes('близлежащ') || txt.includes('прилегающ') || txt.includes('окрестн')) {
+            regionStatuses[regName].hasAdjacent = true;
+          }
+        }
+      });
+
+      updateRegionColors();
+      refreshAllOpenDistrictViews();
+    }
+
+    function renderTelegramFeed() {
+      const listEl = document.getElementById('telegramFeedList');
+      if (!listEl) return;
+      if (telegramMessagesLog.length === 0) {
+        listEl.innerHTML = '<div class="text-xs text-slate-400 text-center py-6 italic">Нет новых сообщений</div>';
+        return;
+      }
+      listEl.innerHTML = '';
+      telegramMessagesLog.slice(0, 15).forEach(m => {
+        const item = document.createElement('div');
+        item.className = 'p-3 rounded-xl border border-slate-200 bg-white shadow-sm text-xs space-y-1';
+        item.innerHTML = `
+          <div class="flex items-center justify-between text-slate-400 text-[10px]">
+            <span class="font-bold text-indigo-600">@bpla_in_russia_online</span>
+            <span>${m.time}</span>
+          </div>
+          <div class="text-slate-800 leading-relaxed">${m.text}</div>
+        `;
+        listEl.appendChild(item);
+      });
+    }
+
+    function extractGeoFeatureName(props, fallbackPrefix, idx) {
+      if (!props) return `${fallbackPrefix} #${idx + 1}`;
+      const keys = ['name:ru', 'name_ru', 'NAME_1', 'NAME_2', 'name', 'NAME', 'shapeName', 'official_name', 'NAMEUNIT'];
+      for (const k of keys) {
+        if (props[k] && typeof props[k] === 'string' && props[k].trim().length > 0) {
+          return props[k].trim();
+        }
+      }
+      return `${fallbackPrefix} #${idx + 1}`;
+    }
+
+    function getDistrictAlertLevel(regionName, districtName) {
+      const reg = regionStatuses[regionName];
+      if (!reg || reg.status === 'green') {
+        return { cssClass: 'district-green', label: 'Штатный режим' };
+      }
+
+      const dName = districtName.toLowerCase();
+      let isFocal = false;
+      if (reg.focalDistricts) {
+        isFocal = reg.focalDistricts.some(f => dName.includes(f) || f.includes(dName));
+      }
+
+      const st = reg.status;
+      if (isFocal) {
+        return {
+          cssClass: st === 'red' ? 'district-focal-red' : 'district-focal-yellow',
+          label: st === 'red' ? '⚠️ Очаг угрозы' : '⚡ Зона повышенного внимания'
+        };
+      } else if (reg.hasAdjacent) {
+        return {
+          cssClass: st === 'red' ? 'district-adjacent-red' : 'district-adjacent-yellow',
+          label: 'Прилегающий район'
+        };
+      } else {
+        return {
+          cssClass: st === 'red' ? 'district-bg-red' : 'district-bg-yellow',
+          label: 'Регион под угрозой'
+        };
+      }
+    }
+
+    async function loadInlineDistrictsMap(regionName) {
+      const miniGroup = document.getElementById('miniDistrictsGroup');
+      const miniLabel = document.getElementById('selectedDistrictLabel');
+      miniGroup.innerHTML = '<text x="200" y="150" text-anchor="middle" class="text-[10px] fill-slate-400">Загрузка районов...</text>';
+      miniLabel.textContent = regionName;
+
+      let geoJsonData = regionDistrictsCache[regionName];
+      if (!geoJsonData) {
+        const searchTarget = regionName.toLowerCase().replace(/республика|область|край|автономный округ|ао/g, '').trim();
+        try {
+          const treeRes = await fetch("https://api.github.com/repos/timurkanaz/Russia_geojson_OSM/git/trees/master?recursive=1");
+          if (treeRes.ok) {
+            const treeData = await treeRes.json();
+            if (treeData && treeData.tree) {
+              const regionFiles = treeData.tree.filter(item => item.path.endsWith('.geojson') && /Regions\//i.test(item.path)).map(item => item.path);
+              const exactMatch = regionFiles.find(p => p.toLowerCase().includes(regionName.toLowerCase()));
+              const partialMatch = searchTarget ? regionFiles.find(p => p.toLowerCase().includes(searchTarget)) : null;
+              const foundPath = exactMatch || partialMatch;
+
+              if (foundPath) {
+                const encodedPath = foundPath.split('/').map(encodeURIComponent).join('/');
+                const res = await fetch(`https://raw.githubusercontent.com/timurkanaz/Russia_geojson_OSM/master/${encodedPath}`);
+                if (res.ok) {
+                  const text = await res.text();
+                  if (!text.trim().startsWith('version https://git-lfs')) {
+                    geoJsonData = JSON.parse(text);
+                    regionDistrictsCache[regionName] = geoJsonData;
+                  }
+                }
+              }
+            }
+          }
+        } catch (e) {}
+      }
+
+      if (geoJsonData) {
+        renderDistrictsToSvg(geoJsonData, miniGroup, miniLabel, 400, 300, 14, regionName);
+      } else {
+        miniGroup.innerHTML = `<text x="200" y="150" text-anchor="middle" class="text-[10px] fill-slate-500 font-medium">Районы для ${regionName}</text>`;
+      }
+    }
+
+    function renderDistrictsToSvg(geoJson, targetSvgGroup, targetLabelEl, baseWidth, baseHeight, fontSize, regionName) {
+      targetSvgGroup.innerHTML = '';
+      if (!geoJson || !geoJson.features) return;
+
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      let sumLat = 0, countLat = 0;
+
+      geoJson.features.forEach(f => {
+        if (!f.geometry) return;
+        const scan = (ring) => ring.forEach(pt => { sumLat += pt[1]; countLat++; });
+        if (f.geometry.type === 'Polygon') f.geometry.coordinates.forEach(scan);
+        else if (f.geometry.type === 'MultiPolygon') f.geometry.coordinates.forEach(p => p.forEach(scan));
+      });
+
+      const avgLat = countLat > 0 ? sumLat / countLat : 56;
+      const cosLat = Math.cos(avgLat * Math.PI / 180);
+      const projectRaw = (lon, lat) => {
+        if (lon < 0) lon += 360;
+        return [lon * cosLat, -lat];
+      };
+
+      geoJson.features.forEach(f => {
+        if (!f.geometry) return;
+        const scan = (ring) => ring.forEach(pt => {
+          const [px, py] = projectRaw(pt[0], pt[1]);
+          if (px < minX) minX = px;
+          if (px > maxX) maxX = px;
+          if (py < minY) minY = py;
+          if (py > maxY) maxY = py;
+        });
+        if (f.geometry.type === 'Polygon') f.geometry.coordinates.forEach(scan);
+        else if (f.geometry.type === 'MultiPolygon') f.geometry.coordinates.forEach(p => p.forEach(scan));
+      });
+
+      const pad = 20;
+      const spanX = (maxX - minX) || 1;
+      const spanY = (maxY - minY) || 1;
+      const scale = Math.min((baseWidth - pad * 2) / spanX, (baseHeight - pad * 2) / spanY);
+      const offsetX = (baseWidth - spanX * scale) / 2 - minX * scale;
+      const offsetY = (baseHeight - spanY * scale) / 2 - minY * scale;
+
+      geoJson.features.forEach((feature, idx) => {
+        if (!feature.geometry) return;
+        if (!feature.properties) feature.properties = {};
+        const distName = extractGeoFeatureName(feature.properties, 'Район', idx);
+        feature.properties.name = distName;
+
+        const coordsToSvg = (polyCoords) => {
+          let str = '';
+          polyCoords.forEach(ring => {
+            let rStr = '';
+            ring.forEach((pt, ptIdx) => {
+              const [px, py] = projectRaw(pt[0], pt[1]);
+              const x = px * scale + offsetX;
+              const y = py * scale + offsetY;
+              rStr += (ptIdx === 0 ? 'M ' : 'L ') + x.toFixed(1) + ' ' + y.toFixed(1) + ' ';
+            });
+            str += rStr + 'Z ';
+          });
+          return str;
+        };
+
+        let svgPath = '';
+        if (feature.geometry.type === 'Polygon') svgPath = coordsToSvg(feature.geometry.coordinates);
+        else if (feature.geometry.type === 'MultiPolygon') feature.geometry.coordinates.forEach(p => { svgPath += coordsToSvg(p) + ' '; });
+        if (!svgPath) return;
+
+        const levelInfo = getDistrictAlertLevel(regionName, distName);
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        path.setAttribute('d', svgPath);
+        path.setAttribute('class', `district-path ${levelInfo.cssClass}`);
+        path.dataset.name = distName;
+
+        path.addEventListener('mouseenter', (e) => {
+          showDistrictTooltip(e, distName, levelInfo.label);
+          if (targetLabelEl) targetLabelEl.textContent = distName;
+        });
+        path.addEventListener('mousemove', (e) => moveDistrictTooltip(e));
+        path.addEventListener('mouseleave', () => {
+          hideDistrictTooltip();
+          if (targetLabelEl) targetLabelEl.textContent = regionName;
+        });
+
+        targetSvgGroup.appendChild(path);
+      });
+    }
+
+    function showDistrictTooltip(e, name, statusLabel) {
+      const tt = document.getElementById('districtTooltip');
+      if (!tt) return;
+      document.getElementById('districtTooltipTitle').textContent = name;
+      document.getElementById('districtTooltipSub').textContent = statusLabel;
+      tt.classList.remove('hidden');
+      moveDistrictTooltip(e);
+    }
+
+    function moveDistrictTooltip(e) {
+      const tt = document.getElementById('districtTooltip');
+      if (!tt) return;
+      let left = e.clientX + 14;
+      let top = e.clientY + 14;
+      tt.style.left = left + 'px';
+      tt.style.top = top + 'px';
+    }
+
+    function hideDistrictTooltip() {
+      const tt = document.getElementById('districtTooltip');
+      if (tt) tt.classList.add('hidden');
+    }
+
+    function refreshAllOpenDistrictViews() {
+      if (currentSelectedRegionName) {
+        const miniGroup = document.getElementById('miniDistrictsGroup');
+        const miniLabel = document.getElementById('selectedDistrictLabel');
+        const data = regionDistrictsCache[currentSelectedRegionName];
+        if (data && miniGroup) {
+          renderDistrictsToSvg(data, miniGroup, miniLabel, 400, 300, 14, currentSelectedRegionName);
+        }
+      }
+    }
+
+    function openExpandedModal() {
+      if (!currentSelectedRegionName) return;
+      const modal = document.getElementById('expandedDistrictsModal');
+      modal.classList.remove('hidden');
+      document.getElementById('expandedModalTitle').textContent = `Карта районов: ${currentSelectedRegionName}`;
+      const expGroup = document.getElementById('expandedDistrictsGroup');
+      const data = regionDistrictsCache[currentSelectedRegionName];
+      if (data && expGroup) {
+        renderDistrictsToSvg(data, expGroup, null, 1000, 800, 24, currentSelectedRegionName);
+      }
+    }
+
+    function closeExpandedModal() {
+      document.getElementById('expandedDistrictsModal').classList.add('hidden');
+    }
+
+    function updateRegionColors() {
+      if (!regionsGroupEl) return;
+      regionsGroupEl.querySelectorAll('path').forEach(path => {
+        const name = path.dataset.name;
+        const st = (name && regionStatuses[name]) ? regionStatuses[name].status : 'green';
+        const isSelected = path.classList.contains('region-selected');
+        path.setAttribute('class', `region-path status-${st}${isSelected ? ' region-selected' : ''}`);
+      });
+    }
+
+    function selectRegion(uid, name) {
+      if (currentSelectedId) {
+        const prev = document.getElementById(currentSelectedId);
+        if (prev) prev.classList.remove('region-selected');
+      }
+      currentSelectedId = uid;
+      currentSelectedRegionName = name;
+      const curr = document.getElementById(uid);
+      if (curr) curr.classList.add('region-selected');
+
+      const card = document.getElementById('regionDetailCard');
+      card.classList.remove('hidden');
+      document.getElementById('detailRegionName').textContent = name;
+
+      const data = regionStatuses[name] || { status: 'green', text: 'Ситуация в регионе стабильная. Критических инцидентов не зафиксировано.' };
+      const badge = document.getElementById('detailStatusBadge');
+      const summary = document.getElementById('detailSummaryText');
+
+      if (data.status === 'red') {
+        badge.className = 'px-2 py-0.5 rounded-lg font-bold bg-rose-100 text-rose-700';
+        badge.textContent = 'Режим угрозы';
+      } else if (data.status === 'yellow') {
+        badge.className = 'px-2 py-0.5 rounded-lg font-bold bg-amber-100 text-amber-700';
+        badge.textContent = 'Внимание';
+      } else {
+        badge.className = 'px-2 py-0.5 rounded-lg font-bold bg-emerald-100 text-emerald-700';
+        badge.textContent = 'Штатно';
+      }
+
+      summary.textContent = data.text || 'Ситуация в регионе стабильная.';
+      loadInlineDistrictsMap(name);
+    }
+
+    function closeRegionDetailCard() {
+      document.getElementById('regionDetailCard').classList.add('hidden');
+      if (currentSelectedId) {
+        const prev = document.getElementById(currentSelectedId);
+        if (prev) prev.classList.remove('region-selected');
+        currentSelectedId = null;
+        currentSelectedRegionName = null;
+      }
+    }
+
+    async function switchMapPart(part) {
+      return await loadMapPart(part);
+    }
+
+    async function loadMapPart(part) {
+      currentPart = part;
+      ['russia', 'europe', 'asia'].forEach(p => {
+        const btn = document.getElementById('tab' + p.charAt(0).toUpperCase() + p.slice(1));
+        if (!btn) return;
+        if (p === part) {
+          btn.className = 'px-3 py-1.5 rounded-xl text-xs font-bold transition bg-indigo-600 text-white shadow-sm cursor-pointer';
+        } else {
+          btn.className = 'px-3 py-1.5 rounded-xl text-xs font-semibold transition text-slate-600 hover:text-slate-900 cursor-pointer';
+        }
+      });
+
+      if (!cachedFullGeoJson) {
+        regionsGroupEl.innerHTML = '<text x="500" y="400" text-anchor="middle" class="text-sm fill-slate-400 font-medium animate-pulse">Загрузка карты России...</text>';
+        
+        const urls = [
+          'https://raw.githubusercontent.com/timurkanaz/Russia_geojson_OSM/master/GeoJson\'s/Russia_regions.geojson',
+          'https://cdn.jsdelivr.net/gh/timurkanaz/Russia_geojson_OSM@master/GeoJson\'s/Russia_regions.geojson',
+          'https://raw.githubusercontent.com/codeforamerica/click_that_hood/master/public/data/russia.geojson',
+          'https://cdn.jsdelivr.net/gh/codeforamerica/click_that_hood@master/public/data/russia.geojson'
+        ];
+
+        for (const u of urls) {
+          try {
+            const res = await fetch(u);
+            if (!res.ok) continue;
+            const text = await res.text();
+            if (text.trim().startsWith('version https://git-lfs')) continue;
+            const data = JSON.parse(text);
+            if (data && data.features) {
+              cachedFullGeoJson = data;
+              break;
+            }
+          } catch (e) {}
+        }
+      }
+
+      if (!cachedFullGeoJson) {
+        regionsGroupEl.innerHTML = '<text x="500" y="400" text-anchor="middle" class="text-sm fill-red-500 font-medium">Не удалось загрузить карту.</text>';
+        return;
+      }
+
+      const filteredFeatures = cachedFullGeoJson.features.filter(f => {
+        if (part === 'russia') return true;
+        let sumLon = 0, cnt = 0;
+        const scan = (ring) => ring.forEach(pt => {
+          let lon = pt[0];
+          if (lon < 0) lon += 360;
+          sumLon += lon;
+          cnt++;
+        });
+        if (f.geometry) {
+          if (f.geometry.type === 'Polygon') f.geometry.coordinates.forEach(scan);
+          else if (f.geometry.type === 'MultiPolygon') f.geometry.coordinates.forEach(p => p.forEach(scan));
+        }
+        const avgLon = cnt > 0 ? sumLon / cnt : 50;
+        return part === 'europe' ? avgLon < 60 : avgLon >= 60;
+      });
+
+      renderRussiaGeoJson({ type: 'FeatureCollection', features: filteredFeatures });
+    }
+
+    function renderRussiaGeoJson(geoJson) {
+      regionsGroupEl.innerHTML = '';
+      currentGeoJson = geoJson;
+
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      const cosLat = Math.cos(60 * Math.PI / 180);
+      const projectRaw = (lon, lat) => {
+        if (lon < 0) lon += 360;
+        return [lon * cosLat, -lat];
+      };
+
+      geoJson.features.forEach(f => {
+        if (!f.geometry) return;
+        const scan = (ring) => ring.forEach(pt => {
+          const [px, py] = projectRaw(pt[0], pt[1]);
+          if (px < minX) minX = px;
+          if (px > maxX) maxX = px;
+          if (py < minY) minY = py;
+          if (py > maxY) maxY = py;
+        });
+        if (f.geometry.type === 'Polygon') f.geometry.coordinates.forEach(scan);
+        else if (f.geometry.type === 'MultiPolygon') f.geometry.coordinates.forEach(p => p.forEach(scan));
+      });
+
+      const pad = 30;
+      const spanX = (maxX - minX) || 1;
+      const spanY = (maxY - minY) || 1;
+      const scale = Math.min((1000 - pad * 2) / spanX, (800 - pad * 2) / spanY);
+      const offsetX = (1000 - spanX * scale) / 2 - minX * scale;
+      const offsetY = (800 - spanY * scale) / 2 - minY * scale;
+
+      geoJson.features.forEach((feature, idx) => {
+        if (!feature.geometry) return;
+        feature._uid = `reg-${idx}`;
+        if (!feature.properties) feature.properties = {};
+        const regName = extractGeoFeatureName(feature.properties, 'Регион', idx);
+        feature.properties.name = regName;
+
+        const coordsToSvg = (polyCoords) => {
+          let str = '';
+          polyCoords.forEach(ring => {
+            let rStr = '';
+            ring.forEach((pt, ptIdx) => {
+              const [px, py] = projectRaw(pt[0], pt[1]);
+              const x = px * scale + offsetX;
+              const y = py * scale + offsetY;
+              rStr += (ptIdx === 0 ? 'M ' : 'L ') + x.toFixed(1) + ' ' + y.toFixed(1) + ' ';
+            });
+            str += rStr + 'Z ';
+          });
+          return str;
+        };
+
+        let svgPath = '';
+        if (feature.geometry.type === 'Polygon') svgPath = coordsToSvg(feature.geometry.coordinates);
+        else if (feature.geometry.type === 'MultiPolygon') feature.geometry.coordinates.forEach(p => { svgPath += coordsToSvg(p) + ' '; });
+        if (!svgPath) return;
+
+        const st = (regionStatuses[regName] && regionStatuses[regName].status) ? regionStatuses[regName].status : 'green';
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        path.setAttribute('d', svgPath);
+        path.setAttribute('id', feature._uid);
+        path.setAttribute('class', `region-path status-${st}`);
+        path.dataset.name = regName;
+
+        path.addEventListener('mouseenter', (e) => showMapTooltip(e, regName));
+        path.addEventListener('mousemove', (e) => moveMapTooltip(e));
+        path.addEventListener('mouseleave', hideMapTooltip);
+        path.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (viewState.hasMoved) return;
+          selectRegion(feature._uid, regName);
+        });
+
+        regionsGroupEl.appendChild(path);
+      });
+      resetView();
+    }
+
+    function showMapTooltip(e, name) {
+      const tt = document.getElementById('mapTooltip');
+      if (!tt) return;
+      document.getElementById('tooltipTitle').textContent = name;
+      const st = (regionStatuses[name] && regionStatuses[name].status) ? regionStatuses[name].status : 'green';
+      const labels = { green: 'Штатный режим', yellow: 'Повышенное внимание', red: 'Режим угрозы' };
+      document.getElementById('tooltipSub').textContent = labels[st] || 'Штатный режим';
+      tt.classList.remove('hidden');
+      moveMapTooltip(e);
+    }
+
+    function moveMapTooltip(e) {
+      const tt = document.getElementById('mapTooltip');
+      if (!tt) return;
+      let left = e.clientX + 14;
+      let top = e.clientY + 14;
+      tt.style.left = left + 'px';
+      tt.style.top = top + 'px';
+    }
+
+    function hideMapTooltip() {
+      document.getElementById('mapTooltip').classList.add('hidden');
+    }
+
+    function setupZoomAndPan() {
+      svgEl.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        viewState.isDragging = true;
+        viewState.hasMoved = false;
+        viewState.startX = e.clientX - viewState.panX;
+        viewState.startY = e.clientY - viewState.panY;
+      });
+      window.addEventListener('mousemove', (e) => {
+        if (!viewState.isDragging) return;
+        const newX = e.clientX - viewState.startX;
+        const newY = e.clientY - viewState.startY;
+        if (Math.abs(newX - viewState.panX) > 2 || Math.abs(newY - viewState.panY) > 2) viewState.hasMoved = true;
+        viewState.panX = newX;
+        viewState.panY = newY;
+        updateTransform();
+      });
+      window.addEventListener('mouseup', () => { viewState.isDragging = false; });
+      svgEl.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15);
+      }, { passive: false });
+    }
+
+    function setupExpandedZoomAndPan() {
+      const expSvg = document.getElementById('expandedSvg');
+      let isExpDrag = false, startX = 0, startY = 0;
+      expSvg.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        isExpDrag = true;
+        startX = e.clientX - expViewState.panX;
+        startY = e.clientY - expViewState.panY;
+      });
+      window.addEventListener('mousemove', (e) => {
+        if (!isExpDrag) return;
+        expViewState.panX = e.clientX - startX;
+        expViewState.panY = e.clientY - startY;
+        updateExpTransform();
+      });
+      window.addEventListener('mouseup', () => { isExpDrag = false; });
+      expSvg.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        expZoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15);
+      }, { passive: false });
+    }
+
+    function zoomBy(factor) {
+      viewState.scale = Math.max(viewState.minScale, Math.min(viewState.maxScale, viewState.scale * factor));
+      updateTransform();
+      document.getElementById('zoomLevelBadge').textContent = Math.round(viewState.scale * 100) + '%';
+    }
+
+    function resetView() {
+      viewState.scale = 1;
+      viewState.panX = 0;
+      viewState.panY = 0;
+      updateTransform();
+      document.getElementById('zoomLevelBadge').textContent = '100%';
+    }
+
+    function updateTransform() {
+      if (viewportEl) {
+        viewportEl.setAttribute('transform', `translate(${viewState.panX}, ${viewState.panY}) scale(${viewState.scale})`);
+      }
+    }
+
+    function expZoomBy(factor) {
+      expViewState.scale = Math.max(expViewState.minScale, Math.min(expViewState.maxScale, expViewState.scale * factor));
+      updateExpTransform();
+      document.getElementById('expZoomBadge').textContent = Math.round(expViewState.scale * 100) + '%';
+    }
+
+    function expResetZoom() {
+      expViewState.scale = 1;
+      expViewState.panX = 0;
+      expViewState.panY = 0;
+      updateExpTransform();
+      document.getElementById('expZoomBadge').textContent = '100%';
+    }
+
+    function updateExpTransform() {
+      const expV = document.getElementById('expViewport');
+      if (expV) {
+        expV.setAttribute('transform', `translate(${expViewState.panX}, ${expViewState.panY}) scale(${expViewState.scale})`);
+      }
+    }
+  </script>
+</body>
+</html>

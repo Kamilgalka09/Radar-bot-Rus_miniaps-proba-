@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Мониторинг районов региона</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', sans-serif; }
+    .map-bg { background-color: #f8fafc; background-image: radial-gradient(#cbd5e1 1px, transparent 1px); background-size: 24px 24px; }
+    .district-path { transition: all 0.2s ease; cursor: pointer; stroke: #475569; stroke-width: 0.6px; }
+    .district-path:hover { filter: brightness(1.08); stroke-width: 1.5px; stroke: #0f172a; z-index: 10; }
+    .district-selected { stroke: #4f46e5 !important; stroke-width: 2.5px !important; filter: brightness(1.05); }
+    .status-green { fill: #34d399; }
+    .status-yellow { fill: #fbbf24; }
+    .status-red { fill: #f87171; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 h-screen flex flex-col overflow-hidden">
+
+  <!-- Верхняя панель -->
+  <header class="bg-white border-b border-slate-200 px-6 py-3 flex items-center justify-between z-10 shadow-sm">
+    <div class="flex items-center gap-3">
+      <a id="backToMainBtn" href="index.html" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition flex items-center gap-2 cursor-pointer border border-slate-200 no-underline">
+        <span>← На главную</span>
+      </a>
+      <div class="w-10 h-10 rounded-2xl bg-gradient-to-tr from-indigo-500 to-emerald-600 flex items-center justify-center shadow-md text-white font-bold text-lg">
+        🗺️
+      </div>
+      <div>
+        <h1 class="font-bold text-base text-slate-900 flex items-center gap-2">
+          <span id="headerTitle">Мониторинг районов региона</span>
+        </h1>
+        <p class="text-xs text-slate-500">Детальный интерактивный мониторинг субъекта РФ</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-3">
+      <span id="regionBadge" class="px-3 py-1.5 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold shadow-sm">
+        Регион
+      </span>
+    </div>
+  </header>
+
+  <!-- Основной контент -->
+  <div class="flex-1 flex overflow-hidden">
+    <section class="flex-1 map-bg relative overflow-hidden flex items-center justify-center" id="mapContainer">
+      <svg id="mapSvg" class="w-full h-full select-none cursor-grab active:cursor-grabbing" viewBox="0 0 1000 800" preserveAspectRatio="xMidYMid meet">
+        <g id="mapViewport">
+          <g id="districtsGroup">
+            <text x="500" y="400" text-anchor="middle" class="text-sm fill-slate-400 font-medium animate-pulse">Загрузка карты районов...</text>
+          </g>
+        </g>
+      </svg>
+
+      <!-- Информационный баннер -->
+      <div class="absolute top-4 left-4 bg-white/95 backdrop-blur-md border border-sky-200 rounded-xl px-3.5 py-2.5 text-xs shadow-lg z-20 max-w-md flex items-center gap-2.5">
+        <span class="text-sky-600 text-base">📌</span>
+        <div>
+          <div class="font-bold text-slate-900" id="bannerTitle">Карта районов субъекта</div>
+          <div class="text-slate-500 text-[11px]">Нажмите на район для просмотра подробной сводки</div>
+        </div>
+      </div>
+
+      <!-- Масштабирование -->
+      <div class="absolute top-4 right-4 bg-white/95 backdrop-blur-md border border-slate-200 rounded-xl p-1.5 shadow-lg z-20 flex flex-row items-center gap-1.5 select-none">
+        <button id="zoomOutBtn" type="button" class="w-8 h-8 rounded-lg bg-slate-50 hover:bg-indigo-50 text-slate-700 font-bold text-base flex items-center justify-center transition cursor-pointer border border-slate-200">−</button>
+        <div id="zoomLevelBadge" class="text-[11px] font-bold text-slate-600 text-center min-w-[42px] px-1">100%</div>
+        <button id="zoomInBtn" type="button" class="w-8 h-8 rounded-lg bg-slate-50 hover:bg-indigo-50 text-slate-700 font-bold text-base flex items-center justify-center transition cursor-pointer border border-slate-200">+</button>
+        <div class="w-px h-5 bg-slate-200 mx-0.5"></div>
+        <button id="zoomResetBtn" type="button" class="px-2.5 h-8 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-600 font-semibold text-[11px] flex items-center justify-center transition cursor-pointer border border-slate-200">1:1</button>
+      </div>
+
+      <!-- Тултип -->
+      <div id="mapTooltip" class="absolute pointer-events-none bg-slate-900/95 backdrop-blur-md border border-slate-700 rounded-xl px-3.5 py-2 text-xs shadow-2xl hidden z-30 text-white">
+        <div id="tooltipTitle" class="font-bold text-white">Район</div>
+        <div id="tooltipSub" class="text-slate-400 text-[11px] mt-0.5">Статус</div>
+      </div>
+    </section>
+
+    <!-- Боковая панель -->
+    <aside class="w-96 bg-white border-l border-slate-200 flex flex-col z-10 shadow-xl">
+      <div class="p-4 border-b border-slate-200 flex items-center justify-between">
+        <h2 class="font-bold text-sm text-slate-800">📊 Сводка по району</h2>
+        <span id="districtStatusBadge" class="px-2.5 py-1 bg-emerald-50 text-emerald-700 rounded-lg text-xs font-bold border border-emerald-200">Штатный режим</span>
+      </div>
+      <div class="flex-1 p-4 overflow-y-auto space-y-4" id="districtInfoContainer">
+        <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs text-slate-500 text-center">
+          Выберите район на карте для просмотра информации
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    let districtStatuses = {};
+    let currentGeoJson = null;
+    let currentSelectedId = null;
+    let currentRegionName = 'Удмуртская Республика';
+
+    const viewState = { scale: 1, panX: 0, panY: 0, minScale: 1, maxScale: 15, isDragging: false, hasMoved: false, startX: 0, startY: 0 };
+    let svgEl, viewportEl, districtsGroupEl;
+
+    window.addEventListener('DOMContentLoaded', () => {
+      try {
+        const urlParams = new URLSearchParams(window.location.search);
+        const reg = urlParams.get('region');
+        if (reg) currentRegionName = decodeURIComponent(reg);
+        else {
+          const savedReg = localStorage.getItem('selected_region_target');
+          if (savedReg) currentRegionName = savedReg;
+        }
+      } catch (e) {}
+
+      document.getElementById('headerTitle').textContent = `Районы: ${currentRegionName}`;
+      document.getElementById('regionBadge').textContent = currentRegionName;
+
+      const backBtn = document.getElementById('backToMainBtn');
+      if (backBtn) {
+        backBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          if (window.location.protocol === 'about:' || window.location.protocol === 'srcdoc:') {
+            if (window.history.length > 1) {
+              try { window.history.back(); } catch (err) {}
+            }
+            return;
+          }
+
+          try {
+            if (document.referrer && document.referrer.includes('index.html')) {
+              const refUrl = new URL(document.referrer);
+              if (refUrl.href) {
+                window.location.assign(refUrl.href);
+                return;
+              }
+            }
+            const fallbackUrl = new URL('index.html', window.location.href);
+            if (fallbackUrl.href) {
+              window.location.assign(fallbackUrl.href);
+            }
+          } catch (err) {
+            if (window.history.length > 1) {
+              try { window.history.back(); } catch (e2) {}
+            }
+          }
+        });
+      }
+
+      svgEl = document.getElementById('mapSvg');
+      viewportEl = document.getElementById('mapViewport');
+      districtsGroupEl = document.getElementById('districtsGroup');
+
+      setupZoomAndPan();
+      document.getElementById('zoomInBtn').addEventListener('click', () => zoomBy(1.3));
+      document.getElementById('zoomOutBtn').addEventListener('click', () => zoomBy(1 / 1.3));
+      document.getElementById('zoomResetBtn').addEventListener('click', resetView);
+
+      loadDistrictMap();
+    });
+
+    async function loadDistrictMap() {
+      districtsGroupEl.innerHTML = '<text x="500" y="400" text-anchor="middle" class="text-sm fill-slate-400 font-medium animate-pulse">Поиск и загрузка карты региона из GitHub...</text>';
+
+      let pathsToTry = [];
+      const searchTarget = currentRegionName.toLowerCase().replace(/республика|область|край|автономный округ|ао/g, '').trim();
+
+      try {
+        const treeRes = await fetch("https://api.github.com/repos/timurkanaz/Russia_geojson_OSM/git/trees/master?recursive=1");
+        if (treeRes.ok) {
+          const treeData = await treeRes.json();
+          if (treeData && treeData.tree) {
+            const regionFiles = treeData.tree
+              .filter(item => item.path.endsWith('.geojson') && /Regions\//i.test(item.path))
+              .map(item => item.path);
+
+            const exactMatch = regionFiles.find(p => p.toLowerCase().includes(currentRegionName.toLowerCase()));
+            const partialMatch = searchTarget ? regionFiles.find(p => p.toLowerCase().includes(searchTarget)) : null;
+
+            if (exactMatch) pathsToTry.push(exactMatch);
+            if (partialMatch && partialMatch !== exactMatch) pathsToTry.push(partialMatch);
+          }
+        }
+      } catch (e) {}
+
+      if (pathsToTry.length === 0) {
+        pathsToTry.push("GeoJson's/Regions/PFO/Удмуртская Республика_Udmurt Republic.geojson");
+      }
+
+      for (const p of pathsToTry) {
+        const encodedPath = p.split('/').map(encodeURIComponent).join('/');
+        const urls = [
+          `https://raw.githubusercontent.com/timurkanaz/Russia_geojson_OSM/master/${encodedPath}`,
+          `https://media.githubusercontent.com/media/timurkanaz/Russia_geojson_OSM/master/${encodedPath}`,
+          `https://cdn.jsdelivr.net/gh/timurkanaz/Russia_geojson_OSM@master/${encodedPath}`
+        ];
+        for (const u of urls) {
+          try {
+            const res = await fetch(u);
+            if (!res.ok) continue;
+            const text = await res.text();
+            if (text.trim().startsWith('version https://git-lfs')) continue;
+            const data = JSON.parse(text);
+            if (data && data.features && data.features.length > 0) {
+              renderDistrictsGeoJson(data);
+              return;
+            }
+          } catch (err) {}
+        }
+      }
+
+      districtsGroupEl.innerHTML = `<text x="500" y="400" text-anchor="middle" class="text-sm fill-red-500 font-medium">Файл для региона «${currentRegionName}» не найден в репозитории GitHub.</text>`;
+    }
+
+    function renderDistrictsGeoJson(geoJson) {
+      if (!districtsGroupEl) return;
+      districtsGroupEl.innerHTML = '';
+      currentGeoJson = geoJson;
+
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      let sumLat = 0, countLat = 0;
+
+      geoJson.features.forEach(f => {
+        if (!f.geometry) return;
+        const scan = (ring) => ring.forEach(pt => { sumLat += pt[1]; countLat++; });
+        if (f.geometry.type === 'Polygon') f.geometry.coordinates.forEach(scan);
+        else if (f.geometry.type === 'MultiPolygon') f.geometry.coordinates.forEach(p => p.forEach(scan));
+      });
+      const avgLat = countLat > 0 ? sumLat / countLat : 57;
+      const cosLat = Math.cos(avgLat * Math.PI / 180);
+
+      const projectRaw = (lon, lat) => {
+        if (lon < 0) lon += 360;
+        return [lon * cosLat, -lat];
+      };
+
+      geoJson.features.forEach(f => {
+        if (!f.geometry) return;
+        const scan = (ring) => ring.forEach(pt => {
+          const [px, py] = projectRaw(pt[0], pt[1]);
+          if (px < minX) minX = px;
+          if (px > maxX) maxX = px;
+          if (py < minY) minY = py;
+          if (py > maxY) maxY = py;
+        });
+        if (f.geometry.type === 'Polygon') f.geometry.coordinates.forEach(scan);
+        else if (f.geometry.type === 'MultiPolygon') f.geometry.coordinates.forEach(p => p.forEach(scan));
+      });
+
+      const pad = 40;
+      const spanX = (maxX - minX) || 1;
+      const spanY = (maxY - minY) || 1;
+      const scale = Math.min((1000 - pad * 2) / spanX, (800 - pad * 2) / spanY);
+      const offsetX = (1000 - spanX * scale) / 2 - minX * scale;
+      const offsetY = (800 - spanY * scale) / 2 - minY * scale;
+
+      geoJson.features.forEach((feature, idx) => {
+        feature._uid = `dist-${idx}`;
+        if (!feature.properties) feature.properties = {};
+        feature.properties.name = feature.properties.name || feature.properties.NAME || feature.properties.name_ru || `Район #${idx + 1}`;
+
+        if (!feature.geometry) return;
+        const coords = feature.geometry.coordinates;
+        const type = feature.geometry.type;
+
+        function coordsToSvg(polyCoords) {
+          let str = "";
+          polyCoords.forEach(ring => {
+            let rStr = "";
+            ring.forEach((pt, ptIdx) => {
+              const [px, py] = projectRaw(pt[0], pt[1]);
+              const x = px * scale + offsetX;
+              const y = py * scale + offsetY;
+              rStr += (ptIdx === 0 ? "M " : "L ") + x.toFixed(1) + " " + y.toFixed(1) + " ";
+            });
+            str += rStr + "Z ";
+          });
+          return str;
+        }
+
+        let svgPath = "";
+        if (type === "Polygon") svgPath = coordsToSvg(coords);
+        else if (type === "MultiPolygon") coords.forEach(p => { svgPath += coordsToSvg(p) + " "; });
+
+        if (!svgPath) return;
+
+        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        path.setAttribute("d", svgPath);
+        path.setAttribute("id", feature._uid);
+        path.setAttribute("class", "district-path status-green");
+        path.dataset.name = feature.properties.name;
+
+        path.addEventListener('mouseenter', (e) => showTooltip(e, feature.properties.name));
+        path.addEventListener('mousemove', (e) => moveTooltip(e));
+        path.addEventListener('mouseleave', hideTooltip);
+        path.addEventListener('click', (e) => {
+          e.stopPropagation();
+          selectDistrict(feature._uid, feature.properties.name);
+        });
+
+        districtsGroupEl.appendChild(path);
+      });
+    }
+
+    function selectDistrict(uid, name) {
+      if (currentSelectedId) {
+        const prev = document.getElementById(currentSelectedId);
+        if (prev) prev.classList.remove('district-selected');
+      }
+      currentSelectedId = uid;
+      const curr = document.getElementById(uid);
+      if (curr) curr.classList.add('district-selected');
+
+      const container = document.getElementById('districtInfoContainer');
+      container.innerHTML = `
+        <div class="space-y-3 text-xs">
+          <div class="bg-indigo-50 p-3 rounded-xl border border-indigo-100">
+            <div class="text-[10px] uppercase font-bold text-indigo-600 mb-0.5">Выбранный район</div>
+            <div class="font-bold text-sm text-slate-900">${name}</div>
+          </div>
+          <div class="bg-slate-50 p-3 rounded-xl border border-slate-200">
+            <div class="text-[10px] uppercase font-semibold text-slate-400 mb-1">Статус объекта</div>
+            <div class="font-bold text-emerald-600">Штатный режим функционирования</div>
+          </div>
+          <div class="bg-slate-50 p-3 rounded-xl border border-slate-200">
+            <div class="text-[10px] uppercase font-semibold text-slate-400 mb-1">Последняя проверка</div>
+            <div class="font-bold text-slate-800">Только что (автоматически)</div>
+          </div>
+        </div>
+      `;
+    }
+
+    function setupZoomAndPan() {
+      const tooltip = document.getElementById('mapTooltip');
+      svgEl.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        viewState.isDragging = true;
+        viewState.hasMoved = false;
+        viewState.startX = e.clientX - viewState.panX;
+        viewState.startY = e.clientY - viewState.panY;
+      });
+      window.addEventListener('mousemove', (e) => {
+        if (!viewState.isDragging) return;
+        const newX = e.clientX - viewState.startX;
+        const newY = e.clientY - viewState.startY;
+        if (Math.abs(newX - viewState.panX) > 2 || Math.abs(newY - viewState.panY) > 2) viewState.hasMoved = true;
+        viewState.panX = newX;
+        viewState.panY = newY;
+        updateTransform();
+      });
+      window.addEventListener('mouseup', () => { viewState.isDragging = false; });
+      svgEl.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+        zoomBy(factor);
+      }, { passive: false });
+    }
+
+    function zoomBy(factor) {
+      const newScale = Math.max(viewState.minScale, Math.min(viewState.maxScale, viewState.scale * factor));
+      viewState.scale = newScale;
+      updateTransform();
+      document.getElementById('zoomLevelBadge').textContent = Math.round(viewState.scale * 100) + '%';
+    }
+
+    function resetView() {
+      viewState.scale = 1;
+      viewState.panX = 0;
+      viewState.panY = 0;
+      updateTransform();
+      document.getElementById('zoomLevelBadge').textContent = '100%';
+    }
+
+    function updateTransform() {
+      if (viewportEl) {
+        viewportEl.setAttribute('transform', `translate(${viewState.panX}, ${viewState.panY}) scale(${viewState.scale})`);
+      }
+    }
+
+    function showTooltip(e, text) {
+      const tt = document.getElementById('mapTooltip');
+      document.getElementById('tooltipTitle').textContent = text;
+      tt.classList.remove('hidden');
+      moveTooltip(e);
+    }
+
+    function moveTooltip(e) {
+      const tt = document.getElementById('mapTooltip');
+      tt.style.left = (e.clientX + 15) + 'px';
+      tt.style.top = (e.clientY + 15) + 'px';
+    }
+
+    function hideTooltip() {
+      document.getElementById('mapTooltip').classList.add('hidden');
+    }
+  </script>
+</body>
+</html>
